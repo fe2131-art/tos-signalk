@@ -1,0 +1,175 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official Signal K Server image
+    # (signalk/signalk-server on Docker
+    # Hub, the project's own image),
+    # version-pinned to the
+    # v2.38.0-core tag for amd64 and
+    # arm64 (verified from the registry
+    # manifest), not latest. The image
+    # is bundled unmodified.
+    # Signal K Server is Apache-2.0
+    # licensed, bundled dependencies
+    # under their own licences, and the
+    # Signal K and SignalK names are
+    # trademarks of their owners (see
+    # the .lang, disclosed in all 26
+    # languages).
+    # This is the upstream "core"
+    # variant: it keeps the Signal K
+    # server, the admin web UI and its
+    # app store, but omits the bundled
+    # webapps (Freeboard-SK,
+    # Instrument Panel, Kip, App Dock)
+    # and bundled plugins/bridges.
+    # They can be installed later from
+    # the admin UI app store (see the
+    # third-party disclosure below).
+    # Marine data (NMEA 0183 / NMEA
+    # 2000 / Signal K) is aggregated
+    # and served over REST and
+    # WebSocket from this one HTTP
+    # port; no external database is
+    # used, configuration and plugins
+    # are files in the TOS data folder.
+    image: signalk/signalk-server:v2.38.0-core
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS data folder is mounted at
+    # /home/node/.signalk, the image's
+    # own configuration directory: it
+    # holds settings.json,
+    # security.json (user accounts),
+    # plugin configuration and any
+    # plugins/webapps installed from
+    # the app store. An empty folder
+    # is safe: first start seeds a
+    # settings.json (see entrypoint)
+    # and creates the rest (verified
+    # live). Keep the folder private:
+    # it holds credentials and vessel
+    # data. Deleting the app data
+    # folder deletes all accounts,
+    # configuration and installed
+    # plugins.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/home/node/.signalk
+    # HTTP port only (3000 inside the
+    # container, the image's own
+    # port): the admin UI, REST API
+    # and WebSocket stream are all
+    # served from this one port. No
+    # other port is published. The
+    # upstream NMEA 0183 TCP output
+    # (10110), TCP stream (8375) and
+    # mDNS discovery are disabled in
+    # the seeded settings (verified
+    # live: both TCP ports closed);
+    # an admin can re-enable them in
+    # the admin UI, but they stay
+    # unpublished unless the compose
+    # file is edited.
+    ports:
+      - "18450:3000"
+    # Security is enabled by the
+    # image's own startup script
+    # (--securityenabled); no account
+    # and no fixed or default
+    # credential is packaged. On
+    # first access the admin UI
+    # prompts to create the admin
+    # account: until that is done,
+    # anyone on the LAN who opens the
+    # page first could create it, so
+    # create the admin account
+    # immediately after installing and
+    # keep this on a trusted LAN only,
+    # never expose it to the
+    # internet (plain HTTP, no
+    # encryption). New-user
+    # registration and device access
+    # requests are disabled by the
+    # environment below (verified
+    # live in loginStatus); anonymous
+    # read-only access is off and the
+    # REST API answers 401 without a
+    # login (verified live).
+    # HOME and SIGNALK_NODE_CONFIG_DIR
+    # pin the configuration directory
+    # to the mounted data folder
+    # regardless of the runtime user.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - HOME=/home/node
+      - SIGNALK_NODE_CONFIG_DIR=/home/node/.signalk
+      - ALLOW_NEW_USER_REGISTRATION=false
+      - ALLOW_DEVICE_ACCESS_REQUESTS=false
+      - no_proxy=127.0.0.1,localhost
+    # Explicit unprivileged user,
+    # matching the official image's
+    # own user (node, uid/gid
+    # 1000:1000, verified from the
+    # image config); the server does
+    # not run as root and needs no
+    # privileged mode, host networking
+    # or device access. Serial/CAN/
+    # Bluetooth hardware access is
+    # not configured in this package.
+    user: "1000:1000"
+    # First start only: seed
+    # settings.json with the NMEA TCP
+    # output, TCP stream and mDNS
+    # discovery disabled and no data
+    # connections, then run the
+    # image's own entrypoint (tini +
+    # startup.sh, which enables
+    # security). An existing
+    # settings.json is never
+    # overwritten.
+    # Third-party API disclosure: the
+    # server checks registry.npmjs.org
+    # for a newer server version, and
+    # the admin UI app store lists,
+    # downloads and installs
+    # plugins/webapps from the npm
+    # registry (registry.npmjs.org)
+    # when an admin uses it; installed
+    # plugins and admin-configured
+    # data connections may contact
+    # further services the admin
+    # configures. No telemetry or
+    # analytics is sent by this
+    # package itself. This is
+    # disclosed in the .lang in all
+    # 26 languages.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        if [ ! -f /home/node/.signalk/settings.json ]; then
+          printf '%s\n' '{"interfaces":{"nmea-tcp":false,"tcp":false},"mdns":false,"pipedProviders":[]}' > /home/node/.signalk/settings.json
+        fi
+        exec tini -s -- /home/node/signalk/startup.sh
+    # Healthcheck probes the public
+    # discovery endpoint with the
+    # image's own curl: /signalk
+    # answers 200 with the server
+    # version once the server is up
+    # (verified live, exit 0; exit 7
+    # against a wrong port). Proxy
+    # variables are unset first so the
+    # probe goes directly to loopback.
+    healthcheck:
+      test: ["CMD-SHELL", "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; curl -fsS http://127.0.0.1:3000/signalk"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+x-app-meta:
+  web:
+    port: 18450
+    protocol: http
